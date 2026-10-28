@@ -38,7 +38,7 @@ export function IssueMap({ issues, className = '' }: { issues: Issue[]; classNam
         {issues.map((issue) => (
           <Marker key={issue.id} position={[issue.latitude, issue.longitude]} icon={markerIcon(issue.status)}>
             <Popup>
-              <strong>{issue.category.replaceAll('_', ' ')}</strong><br />
+              <strong>{issue.category.replace(/_/g, ' ')}</strong><br />
               {issue.description}<br />
               <small>{issue.report_count} {issue.report_count === 1 ? 'report' : 'reports'}</small>
             </Popup>

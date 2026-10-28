@@ -197,11 +197,11 @@ export async function request<T>(path: string, token?: string, init: RequestInit
 }
 
 export function prettyCategory(value: string) {
-  return value.replaceAll('_', ' ').replace(/\b\w/g, (char) => char.toUpperCase())
+  return value.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase())
 }
 
 export function prettyStatus(value: string) {
-  return value.replaceAll('_', ' ')
+  return value.replace(/_/g, ' ')
 }
 
 export function timeAgo(value: string) {

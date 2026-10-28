@@ -33,7 +33,6 @@ function App() {
   const [issues, setIssues] = useState<Issue[]>([])
   const [reports, setReports] = useState<Report[]>([])
   const [pending, setPending] = useState<Report[]>([])
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const canReview = session?.user.role === 'admin' || session?.user.role === 'reviewer'
@@ -300,7 +299,7 @@ function AuthorityDeskPage({ issues, token, onChanged }: { issues: Issue[]; toke
     setError(''); setSavingId(issue.id)
     try {
       await request<IssueDetail>(`/api/v1/issues/${issue.id}/status`, token, {
-        method: 'PATCH', body: JSON.stringify({ status: next, note: `Status updated by ${next.replaceAll('_', ' ')} response workflow.` }),
+        method: 'PATCH', body: JSON.stringify({ status: next, note: `Status updated by ${next.replace(/_/g, ' ')} response workflow.` }),
       })
       await onChanged()
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not update issue status') }
