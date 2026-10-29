@@ -1,5 +1,5 @@
 # Local configuration and secrets
-drafts/storage/backend/.env
+backend/.env
 frontend/.env.local
 .env
 .vercel/
@@ -9,11 +9,15 @@ frontend/.env.local
 **/__pycache__/
 **/*.pyc
 **/uploads/
+backend/app/road_damage.onnx
 
 # JavaScript
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+frontend/tsconfig*.tsbuildinfo
+frontend/vite.config.js
+frontend/vite.config.d.ts
 
 # Local-only files
 .DS_Store

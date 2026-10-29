@@ -1,8 +1,9 @@
 import uuid
 from datetime import datetime
 from enum import Enum
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
 
 
 class Category(str, Enum):
@@ -37,17 +38,38 @@ class UserOut(BaseModel):
     email: EmailStr
     full_name: str
     role: str
+    must_change_password: bool = False
 
 
 class RegisterIn(BaseModel):
     email: EmailStr
     full_name: str = Field(min_length=2, max_length=120)
-    password: str = Field(min_length=10, max_length=128)
+    password: str = Field(min_length=12, max_length=128)
 
 
 class LoginIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
+    role: Literal["citizen", "reviewer", "authority", "admin"] | None = None
+
+
+class AdminBootstrapIn(BaseModel):
+    email: EmailStr
+    full_name: str = Field(min_length=2, max_length=120)
+    password: str = Field(min_length=12, max_length=128)
+    setup_secret: SecretStr
+
+
+class StaffUserCreateIn(BaseModel):
+    email: EmailStr
+    full_name: str = Field(min_length=2, max_length=120)
+    password: str = Field(min_length=12, max_length=128)
+    role: Literal["reviewer", "authority", "ngo", "admin"]
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
 
 
 class TokenOut(BaseModel):
@@ -65,8 +87,32 @@ class IssueSummary(BaseModel):
     severity: str
     status: str
     report_count: int = 1
+    volunteer_assigned: bool = False
+    volunteered_by_me: bool = False
+    after_repair_proof: bool = False
     created_at: datetime
     updated_at: datetime
+
+
+class SocietalActivityIn(BaseModel):
+    action: Literal["update", "escalate"]
+    note: str = Field(min_length=8, max_length=1000)
+
+
+class SocietalActivityOut(BaseModel):
+    id: int
+    actor_name: str
+    action: str
+    note: str
+    created_at: datetime
+
+
+class RepairEvidenceOut(BaseModel):
+    id: uuid.UUID
+    kind: Literal["before", "after"]
+    image_url: str
+    note: str | None
+    created_at: datetime
 
 
 class ReportOut(BaseModel):
@@ -76,6 +122,7 @@ class ReportOut(BaseModel):
     latitude: float
     longitude: float
     severity: str
+    ai_analysis: dict | None = None
     image_url: str
     status: str
     issue_id: uuid.UUID | None
@@ -110,3 +157,4 @@ class StatusEventOut(BaseModel):
 
 class IssueDetailOut(IssueSummary):
     events: list[StatusEventOut]
+    repair_evidence: list[RepairEvidenceOut] = Field(default_factory=list)

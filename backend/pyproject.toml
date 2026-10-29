@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lattice-api"
 version = "0.1.0"
-description = "LATTICE civic road-damage reporting API"
+description = "LATTICE FastAPI service"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115,<1.0",
@@ -18,9 +18,18 @@ dependencies = [
   "pwdlib[argon2]>=0.2,<1.0",
   "python-multipart>=0.0.9,<1.0",
   "Pillow>=10.4,<13.0",
-  "vercel-blob>=0.5.0,<1.0",
+  "numpy>=2.0,<3.0",
+  "onnxruntime>=1.20,<2.0",
+  "boto3>=1.35,<2.0",
   "email-validator>=2.2,<3.0",
 ]
 
+[tool.vercel]
+entrypoint = "app.main:app"
+
+[tool.vercel.scripts]
+build = "python build_model.py"
+
 [tool.setuptools.packages.find]
+where = ["."]
 include = ["app*"]

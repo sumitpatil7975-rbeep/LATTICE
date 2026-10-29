@@ -1,44 +1,52 @@
 from contextlib import asynccontextmanager
+import asyncio
 from datetime import datetime, timezone
+import hmac
 from io import BytesIO
+import os
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
-from fastapi.staticfiles import StaticFiles
 from geoalchemy2.elements import WKTElement
 from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from vercel import blob
 
-from backend.app.config import get_settings
-from backend.app.database import SessionLocal, engine, get_db
-from backend.app.models import Base, Issue, IssueStatusEvent, Report, User, UserRole, utcnow
-from backend.app.schemas import (
+from .ai import analyze_road_image
+from .config import get_settings
+from .database import engine, get_db
+from .models import Base, Issue, IssueStatusEvent, RepairEvidence, Report, SocietalActivity, User, UserRole, utcnow
+from .storage import download_private_object, upload_private_object
+from .schemas import (
     Category,
     IssueDetailOut,
     IssueStatus,
     IssueSummary,
+    AdminBootstrapIn,
     LoginIn,
+    PasswordChangeIn,
     RegisterIn,
     ReportOut,
+    RepairEvidenceOut,
     ReviewDecision,
     ReviewIn,
     Severity,
+    SocietalActivityIn,
+    SocietalActivityOut,
     StatusEventOut,
     StatusUpdateIn,
     TokenOut,
     UserOut,
+    StaffUserCreateIn,
 )
-from backend.app.security import create_access_token, current_user, hash_password, require_roles, verify_password
+from .security import create_access_token, current_user, hash_password, require_roles, verify_password
 
 settings = get_settings()
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     "open": {"under_review", "in_progress", "resolved"},
     "under_review": {"open", "in_progress", "resolved"},
@@ -51,28 +59,35 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
 async def lifespan(_: FastAPI):
     secret = settings.jwt_secret.get_secret_value()
     if len(secret) < 32 or secret == "replace-with-a-long-random-secret-before-running":
-        raise RuntimeError("Set JWT_SECRET to a random value of at least 32 characters in backend/.env")
-    if not settings.blob_storage_enabled:
+        raise RuntimeError("Set JWT_SECRET to a random value of at least 32 characters")
+    setup_secret = settings.admin_setup_secret.get_secret_value() if settings.admin_setup_secret else ""
+    if os.getenv("VERCEL") and not (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")):
+        raise RuntimeError("Connect a Postgres database to this Vercel project before serving the API")
+    if settings.object_storage_partially_configured:
+        raise RuntimeError(
+            "Set AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION together"
+        )
+    if os.getenv("VERCEL") and setup_secret and len(setup_secret) < 32:
+        raise RuntimeError("Set ADMIN_SETUP_SECRET to a random value of at least 32 characters")
+    if os.getenv("VERCEL") and not settings.object_storage_enabled:
+        raise RuntimeError("Configure Neon Object Storage and its private bucket before serving the API")
+    if not settings.object_storage_enabled:
         settings.upload_dir.mkdir(parents=True, exist_ok=True)
     async with engine.begin() as connection:
+        await connection.execute(text("SELECT pg_advisory_xact_lock(712946032)"))
         await connection.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
         await connection.run_sync(Base.metadata.create_all)
-    if settings.bootstrap_admin_email and settings.bootstrap_admin_password:
-        password = settings.bootstrap_admin_password.get_secret_value()
-        if len(password) < 10:
-            raise RuntimeError("BOOTSTRAP_ADMIN_PASSWORD must be at least 10 characters")
-        async with SessionLocal() as db:
-            existing = await db.scalar(select(User).where(User.email == settings.bootstrap_admin_email.lower()))
-            if existing is None:
-                db.add(
-                    User(
-                        email=settings.bootstrap_admin_email.lower(),
-                        full_name="LATTICE Administrator",
-                        password_hash=hash_password(password),
-                        role=UserRole.ADMIN.value,
-                    )
-                )
-                await db.commit()
+        await connection.execute(
+            text("ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE")
+        )
+        await connection.execute(
+            text("ALTER TABLE issues ADD COLUMN IF NOT EXISTS volunteer_id UUID REFERENCES users(id)")
+        )
+        await connection.execute(text("ALTER TABLE reports ADD COLUMN IF NOT EXISTS ai_analysis JSONB"))
+        if os.getenv("VERCEL") and not setup_secret:
+            account_count = await connection.scalar(text("SELECT COUNT(*) FROM users")) or 0
+            if account_count == 0:
+                raise RuntimeError("Set ADMIN_SETUP_SECRET before creating the first LATTICE administrator")
     yield
     await engine.dispose()
 
@@ -117,6 +132,8 @@ async def login(payload: LoginIn, db: AsyncSession = Depends(get_db)):
     user = await db.scalar(select(User).where(User.email == payload.email.lower()))
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Email or password is incorrect")
+    if payload.role and user.role != payload.role:
+        raise HTTPException(status_code=403, detail=f"This account is registered as {user.role}")
     return TokenOut(access_token=create_access_token(user.id), user=user)
 
 
@@ -125,7 +142,88 @@ async def me(user: User = Depends(current_user)):
     return user
 
 
-async def save_report_image(upload: UploadFile) -> str:
+@app.get("/api/v1/auth/bootstrap-status", tags=["authentication"])
+async def bootstrap_status(db: AsyncSession = Depends(get_db)):
+    user_count = await db.scalar(select(func.count(User.id))) or 0
+    return {"available": user_count == 0 and settings.admin_setup_secret is not None}
+
+
+@app.post("/api/v1/auth/bootstrap", response_model=TokenOut, status_code=status.HTTP_201_CREATED, tags=["authentication"])
+async def bootstrap_admin(payload: AdminBootstrapIn, db: AsyncSession = Depends(get_db)):
+    configured_secret = settings.admin_setup_secret
+    if configured_secret is None or not hmac.compare_digest(
+        payload.setup_secret.get_secret_value(), configured_secret.get_secret_value()
+    ):
+        raise HTTPException(status_code=403, detail="Administrator setup is unavailable")
+
+    async with db.begin():
+        await db.execute(text("SELECT pg_advisory_xact_lock(712946031)"))
+        user_count = await db.scalar(select(func.count(User.id))) or 0
+        if user_count:
+            raise HTTPException(status_code=409, detail="LATTICE has already been initialized")
+        user = User(
+            email=payload.email.lower(),
+            full_name=payload.full_name.strip(),
+            password_hash=hash_password(payload.password),
+            role=UserRole.ADMIN.value,
+        )
+        db.add(user)
+        await db.flush()
+    await db.refresh(user)
+    return TokenOut(access_token=create_access_token(user.id), user=user)
+
+
+@app.post("/api/v1/auth/password", response_model=TokenOut, tags=["authentication"])
+async def change_password(
+    payload: PasswordChangeIn,
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Current password is incorrect")
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    await db.commit()
+    await db.refresh(user)
+    return TokenOut(access_token=create_access_token(user.id), user=user)
+
+
+@app.get("/api/v1/admin/users", response_model=list[UserOut], tags=["administration"])
+async def list_users(
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    users = await db.scalars(select(User).order_by(User.created_at.desc()).limit(500))
+    return list(users)
+
+
+@app.post("/api/v1/admin/users", response_model=UserOut, status_code=status.HTTP_201_CREATED, tags=["administration"])
+async def create_staff_user(
+    payload: StaffUserCreateIn,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    email = payload.email.lower()
+    if await db.scalar(select(User.id).where(User.email == email)):
+        raise HTTPException(status_code=409, detail="An account with this email already exists")
+    user = User(
+        email=email,
+        full_name=payload.full_name.strip(),
+        password_hash=hash_password(payload.password),
+        role=payload.role,
+        must_change_password=True,
+    )
+    db.add(user)
+    try:
+        await db.commit()
+        await db.refresh(user)
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="An account with this email already exists") from None
+    return user
+
+
+async def save_report_image(upload: UploadFile, object_prefix: str = "reports") -> tuple[str, bytes]:
     raw = await upload.read(settings.max_upload_bytes + 1)
     if len(raw) > settings.max_upload_bytes:
         raise HTTPException(status_code=413, detail="Image must be 4 MB or smaller")
@@ -145,21 +243,16 @@ async def save_report_image(upload: UploadFile) -> str:
             normalized_image = output.getvalue()
     except (UnidentifiedImageError, OSError, ValueError):
         raise HTTPException(status_code=415, detail="The uploaded file is not a readable image") from None
-    if settings.blob_storage_enabled:
+    if settings.object_storage_enabled:
         try:
-            result = await blob.put_blob(
-                f"lattice/reports/{filename}",
-                normalized_image,
-                access="private",
-                content_type="image/jpeg",
-                add_random_suffix=True,
-            )
+            object_path = f"{object_prefix}/{filename}"
+            await asyncio.to_thread(upload_private_object, object_path, normalized_image)
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Image storage is unavailable. Please try again shortly") from exc
-        return result.pathname
+        return object_path, normalized_image
     destination = settings.upload_dir / filename
     destination.write_bytes(normalized_image)
-    return f"/uploads/{filename}"
+    return f"/uploads/{filename}", normalized_image
 
 
 async def duplicate_candidates(db: AsyncSession, category: str, latitude: float, longitude: float) -> list[IssueSummary]:
@@ -195,6 +288,7 @@ def issue_dict(issue: Issue) -> dict:
         "longitude": issue.longitude,
         "severity": issue.severity,
         "status": issue.status,
+        "volunteer_assigned": issue.volunteer_id is not None,
         "created_at": issue.created_at,
         "updated_at": issue.updated_at,
     }
@@ -208,6 +302,7 @@ def report_dict(report: Report) -> dict:
         "latitude": report.latitude,
         "longitude": report.longitude,
         "severity": report.severity,
+        "ai_analysis": report.ai_analysis,
         "image_url": f"/api/v1/reports/{report.id}/image",
         "status": report.status,
         "issue_id": report.issue_id,
@@ -227,7 +322,8 @@ async def create_report(
     user: User = Depends(require_roles(UserRole.CITIZEN)),
     db: AsyncSession = Depends(get_db),
 ):
-    image_url = await save_report_image(image)
+    image_url, normalized_image = await save_report_image(image)
+    analysis = await asyncio.to_thread(analyze_road_image, normalized_image)
     report = Report(
         reporter_id=user.id,
         category=category.value,
@@ -236,6 +332,7 @@ async def create_report(
         longitude=longitude,
         location=WKTElement(f"POINT({longitude} {latitude})", srid=4326),
         severity=severity.value,
+        ai_analysis=analysis,
         image_url=image_url,
         status="pending_review",
     )
@@ -260,16 +357,18 @@ async def report_image(
     report = await db.scalar(select(Report).where(Report.id == report_id))
     if report is None:
         raise HTTPException(status_code=404, detail="Report not found")
-    can_review = user.role in {UserRole.REVIEWER.value, UserRole.ADMIN.value}
-    if report.reporter_id != user.id and not can_review and report.status != "verified":
+    can_review = user.role in {UserRole.REVIEWER.value, UserRole.AUTHORITY.value, UserRole.ADMIN.value}
+    if report.reporter_id != user.id and not can_review:
         raise HTTPException(status_code=403, detail="This report image is not available to your account")
-    if settings.blob_storage_enabled:
+    if settings.object_storage_enabled:
         try:
-            result = await blob.get_blob(report.image_url, access="private")
-        except blob.BlobNotFoundError:
+            image_bytes = await asyncio.to_thread(download_private_object, report.image_url)
+        except FileNotFoundError:
             raise HTTPException(status_code=404, detail="Report image not found") from None
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Image storage is unavailable") from exc
         return Response(
-            content=result.body,
+            content=image_bytes,
             media_type="image/jpeg",
             headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
         )
@@ -384,6 +483,150 @@ async def public_issues(
     return [IssueSummary(**issue_dict(issue), report_count=counts.get(issue.id, 1)) for issue in issues]
 
 
+@app.get("/api/v1/issues/authority", response_model=list[IssueSummary], tags=["issues"])
+async def authority_issues(
+    _: User = Depends(require_roles(UserRole.AUTHORITY, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    issues = list(await db.scalars(select(Issue).order_by(Issue.updated_at.desc()).limit(200)))
+    if not issues:
+        return []
+    counts = {
+        row[0]: row[1]
+        for row in (
+            await db.execute(
+                select(Report.issue_id, func.count(Report.id))
+                .where(Report.issue_id.in_([issue.id for issue in issues]))
+                .group_by(Report.issue_id)
+            )
+        ).all()
+    }
+    after_proof_ids = set(
+        (await db.scalars(select(RepairEvidence.issue_id).where(RepairEvidence.kind == "after"))).all()
+    )
+    return [
+        IssueSummary(
+            **issue_dict(issue),
+            report_count=counts.get(issue.id, 1),
+            after_repair_proof=issue.id in after_proof_ids,
+        )
+        for issue in issues
+    ]
+
+
+@app.get("/api/v1/issues/volunteer", response_model=list[IssueSummary], tags=["societal response"])
+async def volunteer_issues(
+    user: User = Depends(require_roles(UserRole.NGO, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    issues = list(
+        await db.scalars(
+            select(Issue).where(Issue.status != "resolved").order_by(Issue.updated_at.desc()).limit(200)
+        )
+    )
+    if not issues:
+        return []
+    counts = {
+        row[0]: row[1]
+        for row in (
+            await db.execute(
+                select(Report.issue_id, func.count(Report.id))
+                .where(Report.issue_id.in_([issue.id for issue in issues]))
+                .group_by(Report.issue_id)
+            )
+        ).all()
+    }
+    return [
+        IssueSummary(
+            **issue_dict(issue),
+            report_count=counts.get(issue.id, 1),
+            volunteered_by_me=issue.volunteer_id == user.id,
+        )
+        for issue in issues
+    ]
+
+
+@app.post("/api/v1/issues/{issue_id}/volunteer", response_model=IssueSummary, tags=["societal response"])
+async def volunteer_for_issue(
+    issue_id: UUID,
+    user: User = Depends(require_roles(UserRole.NGO)),
+    db: AsyncSession = Depends(get_db),
+):
+    issue = await db.scalar(select(Issue).where(Issue.id == issue_id).with_for_update())
+    if issue is None:
+        raise HTTPException(status_code=404, detail="Issue not found")
+    if issue.status == "resolved":
+        raise HTTPException(status_code=409, detail="Resolved issues are no longer available")
+    if issue.volunteer_id not in (None, user.id):
+        raise HTTPException(status_code=409, detail="Another community organization has taken this issue")
+    issue.volunteer_id = user.id
+    db.add(SocietalActivity(issue_id=issue.id, actor_id=user.id, action="claimed", note="Community organization volunteered to support this issue."))
+    await db.commit()
+    await db.refresh(issue)
+    count = await db.scalar(select(func.count(Report.id)).where(Report.issue_id == issue.id))
+    return IssueSummary(**issue_dict(issue), report_count=count or 1, volunteered_by_me=True)
+
+
+@app.post("/api/v1/issues/{issue_id}/societal-activity", status_code=status.HTTP_201_CREATED, tags=["societal response"])
+async def add_societal_activity(
+    issue_id: UUID,
+    payload: SocietalActivityIn,
+    user: User = Depends(require_roles(UserRole.NGO)),
+    db: AsyncSession = Depends(get_db),
+):
+    issue = await db.scalar(select(Issue).where(Issue.id == issue_id).with_for_update())
+    if issue is None:
+        raise HTTPException(status_code=404, detail="Issue not found")
+    if issue.status == "resolved":
+        raise HTTPException(status_code=409, detail="Resolved issues cannot receive new community updates")
+    if issue.volunteer_id != user.id:
+        raise HTTPException(status_code=403, detail="Volunteer for this issue before adding an update")
+    activity = SocietalActivity(
+        issue_id=issue.id,
+        actor_id=user.id,
+        action=payload.action,
+        note=payload.note.strip(),
+    )
+    db.add(activity)
+    await db.commit()
+    return {"id": activity.id, "action": activity.action, "created_at": activity.created_at}
+
+
+@app.get(
+    "/api/v1/issues/{issue_id}/societal-activity",
+    response_model=list[SocietalActivityOut],
+    tags=["societal response"],
+)
+async def issue_societal_activity(
+    issue_id: UUID,
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    issue = await db.scalar(select(Issue).where(Issue.id == issue_id))
+    if issue is None:
+        raise HTTPException(status_code=404, detail="Issue not found")
+    can_manage = user.role in {UserRole.AUTHORITY.value, UserRole.ADMIN.value}
+    if not can_manage and issue.volunteer_id != user.id:
+        raise HTTPException(status_code=403, detail="Community activity is available to its volunteer and authority team")
+    rows = await db.execute(
+        select(SocietalActivity, User.full_name)
+        .join(User, User.id == SocietalActivity.actor_id)
+        .where(SocietalActivity.issue_id == issue_id)
+        .order_by(SocietalActivity.created_at.desc())
+        .limit(100)
+    )
+    return [
+        SocietalActivityOut(
+            id=activity.id,
+            actor_name=actor_name,
+            action=activity.action,
+            note=activity.note,
+            created_at=activity.created_at,
+        )
+        for activity, actor_name in rows.all()
+    ]
+
+
 @app.get("/api/v1/issues/{issue_id}", response_model=IssueDetailOut, tags=["issues"])
 async def issue_detail(issue_id: UUID, db: AsyncSession = Depends(get_db)):
     issue = await db.scalar(select(Issue).where(Issue.id == issue_id))
@@ -391,8 +634,93 @@ async def issue_detail(issue_id: UUID, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Issue not found")
     event_rows = await db.scalars(select(IssueStatusEvent).where(IssueStatusEvent.issue_id == issue_id).order_by(IssueStatusEvent.created_at.asc()))
     count = await db.scalar(select(func.count(Report.id)).where(Report.issue_id == issue.id))
+    repair_evidence = list(
+        await db.scalars(
+            select(RepairEvidence).where(RepairEvidence.issue_id == issue_id).order_by(RepairEvidence.created_at.asc())
+        )
+    )
     events = [StatusEventOut(id=row.id, from_status=row.from_status, to_status=row.to_status, note=row.note, created_at=row.created_at) for row in event_rows]
-    return IssueDetailOut(**issue_dict(issue), report_count=count or 1, events=events)
+    evidence = [
+        RepairEvidenceOut(
+            id=row.id,
+            kind=row.kind,
+            image_url=f"/api/v1/issues/{issue_id}/evidence/{row.id}/image",
+            note=row.note,
+            created_at=row.created_at,
+        )
+        for row in repair_evidence
+    ]
+    return IssueDetailOut(**issue_dict(issue), report_count=count or 1, after_repair_proof=any(row.kind == "after" for row in repair_evidence), events=events, repair_evidence=evidence)
+
+
+@app.post(
+    "/api/v1/issues/{issue_id}/evidence",
+    response_model=RepairEvidenceOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["repair evidence"],
+)
+async def upload_repair_evidence(
+    issue_id: UUID,
+    kind: Literal["before", "after"] = Form(...),
+    note: str = Form("", max_length=1000),
+    image: UploadFile = File(...),
+    user: User = Depends(require_roles(UserRole.AUTHORITY, UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    issue = await db.scalar(select(Issue).where(Issue.id == issue_id).with_for_update())
+    if issue is None:
+        raise HTTPException(status_code=404, detail="Issue not found")
+    image_url, _ = await save_report_image(image, object_prefix="repairs")
+    evidence = RepairEvidence(
+        issue_id=issue.id,
+        actor_id=user.id,
+        kind=kind,
+        image_url=image_url,
+        note=note.strip() or None,
+    )
+    db.add(evidence)
+    await db.commit()
+    await db.refresh(evidence)
+    return RepairEvidenceOut(
+        id=evidence.id,
+        kind=evidence.kind,
+        image_url=f"/api/v1/issues/{issue_id}/evidence/{evidence.id}/image",
+        note=evidence.note,
+        created_at=evidence.created_at,
+    )
+
+
+@app.get(
+    "/api/v1/issues/{issue_id}/evidence/{evidence_id}/image",
+    tags=["repair evidence"],
+    include_in_schema=False,
+)
+async def repair_evidence_image(issue_id: UUID, evidence_id: UUID, db: AsyncSession = Depends(get_db)):
+    evidence = await db.scalar(
+        select(RepairEvidence).where(RepairEvidence.id == evidence_id, RepairEvidence.issue_id == issue_id)
+    )
+    if evidence is None:
+        raise HTTPException(status_code=404, detail="Repair image not found")
+    if settings.object_storage_enabled:
+        try:
+            image_bytes = await asyncio.to_thread(download_private_object, evidence.image_url)
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="Repair image not found") from None
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Repair-photo storage is unavailable") from exc
+        return Response(
+            content=image_bytes,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=60", "X-Content-Type-Options": "nosniff"},
+        )
+    local_path = settings.upload_dir / Path(evidence.image_url).name
+    if not local_path.is_file():
+        raise HTTPException(status_code=404, detail="Repair image not found")
+    return FileResponse(
+        local_path,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=60", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @app.patch("/api/v1/issues/{issue_id}/status", response_model=IssueDetailOut, tags=["issues"])
@@ -410,6 +738,14 @@ async def update_issue_status(
         raise HTTPException(status_code=409, detail="Issue already has this status")
     if next_status not in ALLOWED_TRANSITIONS.get(issue.status, set()):
         raise HTTPException(status_code=422, detail=f"Cannot move an issue from {issue.status} to {next_status}")
+    if next_status == "resolved":
+        has_after_photo = await db.scalar(
+            select(RepairEvidence.id)
+            .where(RepairEvidence.issue_id == issue.id, RepairEvidence.kind == "after")
+            .limit(1)
+        )
+        if not has_after_photo:
+            raise HTTPException(status_code=422, detail="Upload an after-repair photo before marking this issue resolved")
     prior_status = issue.status
     issue.status = next_status
     issue.updated_at = datetime.now(timezone.utc)
@@ -417,7 +753,3 @@ async def update_issue_status(
     await db.commit()
     await db.refresh(issue)
     return await issue_detail(issue.id, db)
-
-
-if FRONTEND_DIST.is_dir():
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
