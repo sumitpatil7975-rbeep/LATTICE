@@ -13,9 +13,12 @@ const allowedStatusChanges: Record<string, string[]> = {
 
 function AuthenticatedImage({ report, token, className, alt }: { report: Report; token: string; className: string; alt: string }) {
   const [src, setSrc] = useState('')
+  const [unavailable, setUnavailable] = useState(false)
   useEffect(() => {
     let active = true
     let objectUrl = ''
+    setSrc('')
+    setUnavailable(false)
     const headers = new Headers({ Authorization: `Bearer ${token}` })
     void fetch(report.image_url, { headers, credentials: 'same-origin' })
       .then((response) => { if (!response.ok) throw new Error('Photo unavailable'); return response.blob() })
@@ -24,11 +27,12 @@ function AuthenticatedImage({ report, token, className, alt }: { report: Report;
         if (active) setSrc(objectUrl)
         else URL.revokeObjectURL(objectUrl)
       })
-      .catch(() => { if (active) setSrc('') })
+      .catch(() => { if (active) { setSrc(''); setUnavailable(true) } })
     return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl) }
   }, [report.image_url, token])
   if (src) return <img className={className} src={src} alt={alt} />
-  return <div className={`${className} image-placeholder`} role="img" aria-label={`${alt}. Photo is loading or unavailable.`}><Icon name="camera" size={18} /><span>Loading photo</span></div>
+  const placeholder = unavailable ? 'Photo unavailable' : 'Loading photo'
+  return <div className={`${className} image-placeholder`} role="img" aria-label={`${alt}. ${placeholder}.`}><Icon name="camera" size={18} /><span>{placeholder}</span></div>
 }
 
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
