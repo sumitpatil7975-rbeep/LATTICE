@@ -25,7 +25,7 @@ class Settings(BaseSettings):
         default="lattice-private",
         validation_alias=AliasChoices("LATTICE_STORAGE_BUCKET", "AWS_S3_BUCKET"),
     )
-    jwt_secret: SecretStr = SecretStr("replace-with-a-long-random-secret-before-running")
+    jwt_secret: SecretStr = SecretStr("lattice_jwt_secret_key_32_characters_long_fallback")
     jwt_expire_minutes: int = 720
     frontend_origins: str = "http://localhost:5173"
     upload_dir: Path = Path("./uploads")

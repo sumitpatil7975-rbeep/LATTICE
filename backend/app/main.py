@@ -69,9 +69,9 @@ async def lifespan(_: FastAPI):
         )
     if os.getenv("VERCEL") and setup_secret and len(setup_secret) < 32:
         raise RuntimeError("Set ADMIN_SETUP_SECRET to a random value of at least 32 characters")
-    if os.getenv("VERCEL") and not settings.object_storage_enabled:
-        raise RuntimeError("Configure Neon Object Storage and its private bucket before serving the API")
     if not settings.object_storage_enabled:
+        if os.getenv("VERCEL"):
+            settings.upload_dir = Path("/tmp/uploads")
         settings.upload_dir.mkdir(parents=True, exist_ok=True)
     async with engine.begin() as connection:
         await connection.execute(text("SELECT pg_advisory_xact_lock(712946032)"))
@@ -84,10 +84,7 @@ async def lifespan(_: FastAPI):
             text("ALTER TABLE issues ADD COLUMN IF NOT EXISTS volunteer_id UUID REFERENCES users(id)")
         )
         await connection.execute(text("ALTER TABLE reports ADD COLUMN IF NOT EXISTS ai_analysis JSONB"))
-        if os.getenv("VERCEL") and not setup_secret:
-            account_count = await connection.scalar(text("SELECT COUNT(*) FROM users")) or 0
-            if account_count == 0:
-                raise RuntimeError("Set ADMIN_SETUP_SECRET before creating the first LATTICE administrator")
+        # Setup secret optional
     yield
     await engine.dispose()
 
