@@ -6,6 +6,7 @@ interface SidebarProps {
   page: Page
   onPageChange: (next: Page) => void
   onSignOut: () => void
+  onViewLanding?: () => void
   reportCount?: number
   pendingCount?: number
   authorityCount?: number
@@ -17,6 +18,7 @@ export function Sidebar({
   page,
   onPageChange,
   onSignOut,
+  onViewLanding,
   reportCount,
   pendingCount,
   authorityCount,
@@ -97,6 +99,17 @@ export function Sidebar({
 
       <div className="side-label">CIVIC WORKSPACE</div>
       <nav className="side-nav" aria-label="Main navigation">
+        {onViewLanding && (
+          <button
+            type="button"
+            className="nav-link"
+            style={{ color: '#2d6a4f', background: 'rgba(45, 106, 79, 0.08)', fontWeight: 600, marginBottom: '6px' }}
+            onClick={onViewLanding}
+          >
+            <Icon name="grid" />
+            <span>Public Website</span>
+          </button>
+        )}
         {navItems.map((item) => (
           <button
             key={item.id}

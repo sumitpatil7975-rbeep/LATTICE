@@ -1,15 +1,23 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { request, prettyCategory } from '../api'
+import { request } from '../api'
 import type { AuthResponse, BootstrapStatus, Role, Session, User } from '../types'
 import { Icon } from '../components/Icon'
 
 interface AuthScreenProps {
   onAuthenticated: (session: Session) => void
+  onBackToLanding?: () => void
+  initialRole?: Role
+  initialMode?: 'login' | 'register'
 }
 
-export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
-  const [mode, setMode] = useState<'login' | 'register' | 'bootstrap'>('login')
-  const [role, setRole] = useState<Role>('citizen')
+export function AuthScreen({
+  onAuthenticated,
+  onBackToLanding,
+  initialRole = 'citizen',
+  initialMode = 'login',
+}: AuthScreenProps) {
+  const [mode, setMode] = useState<'login' | 'register' | 'bootstrap'>(initialMode)
+  const [role, setRole] = useState<Role>(initialRole)
   const [email, setEmail] = useState('')
   const [fullName, setFullName] = useState('')
   const [password, setPassword] = useState('')
@@ -39,9 +47,9 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       return
     }
 
-    const userEmail = email.trim() || 'citizen@lattice.org'
+    const userEmail = email.trim() || `${role}@lattice.org`
     const namePart = userEmail.split('@')[0].replace(/[._-]/g, ' ')
-    const userFullName = fullName.trim() || namePart.replace(/\b\w/g, (c) => c.toUpperCase()) || 'Civic Citizen'
+    const userFullName = fullName.trim() || namePart.replace(/\b\w/g, (c) => c.toUpperCase()) || 'Civic User'
 
     try {
       const path =
@@ -98,24 +106,35 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     const userFullName =
       fullName.trim() ||
       (selectedRole === 'citizen'
-        ? 'Sumit Patil'
-        : `${prettyCategory(selectedRole)} Officer`)
+        ? 'Civic Citizen'
+        : `${selectedRole.replace(/^\w/, (c) => c.toUpperCase())} Officer`)
+
+    const demoUser: User = {
+      id: 'usr-demo-' + selectedRole,
+      email: userEmail,
+      full_name: userFullName,
+      role: selectedRole,
+      must_change_password: false,
+    }
     onAuthenticated({
-      token: 'demo_token_' + Date.now(),
-      user: {
-        id: 'demo-' + selectedRole,
-        email: userEmail,
-        full_name: userFullName,
-        role: selectedRole,
-        must_change_password: false,
-      },
+      token: 'demo_token_' + selectedRole + '_' + Date.now(),
+      user: demoUser,
     })
   }
 
   return (
     <div className="auth-page">
       <div className="auth-left">
-        <a className="brand auth-brand" href="#overview">
+        <a
+          className="brand auth-brand"
+          href="#home"
+          onClick={(e) => {
+            if (onBackToLanding) {
+              e.preventDefault()
+              onBackToLanding()
+            }
+          }}
+        >
           <span className="brand-mark">
             <span></span>
             <span></span>
@@ -125,28 +144,45 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             LATTICE<small>COMMUNITY INFRASTRUCTURE</small>
           </span>
         </a>
+
+        {onBackToLanding && (
+          <button
+            type="button"
+            className="text-button"
+            style={{
+              marginTop: '1.25rem',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              color: '#345241',
+              fontWeight: 600,
+            }}
+            onClick={onBackToLanding}
+          >
+            ← Back to Public Website
+          </button>
+        )}
+
         <div className="auth-copy">
           <span className="eyebrow">
             <i></i> EVERY STREET HAS A STORY
           </span>
           <h1>
-            Make the road
-            <br />
+            Make the road<br />
             <em>better for everyone.</em>
           </h1>
           <p>
-            An AI-assisted platform to report road hazards, coordinate municipal response, and
-            empower community volunteer action.
+            A simple way to report what needs fixing, follow the response, and make progress visible to your community.
           </p>
           <div className="auth-steps">
             <span>
               <b>01</b> Spot a hazard
             </span>
             <span>
-              <b>02</b> AI-assisted review
+              <b>02</b> Share the location
             </span>
             <span>
-              <b>03</b> Verified resolution
+              <b>03</b> Follow what happens
             </span>
           </div>
         </div>
@@ -262,11 +298,13 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 />
               </label>
             )}
+
             {error && (
               <div className="form-error" role="alert">
                 {error}
               </div>
             )}
+
             <button className="primary-button full-button" disabled={busy} type="submit">
               {busy
                 ? 'Please wait…'
@@ -350,12 +388,9 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </p>
           )}
 
-          <p className="privacy-note">
-            Passwords are encrypted with Argon2 and never exposed to other account types.
-          </p>
-        </div>
-        <div className="auth-credit">
-          LATTICE <span>·</span> Civic Infrastructure Platform
+          <div className="privacy-note">
+            Passwords are encrypted and never shown to other account types.
+          </div>
         </div>
       </div>
     </div>

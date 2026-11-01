@@ -4,6 +4,7 @@ import App from './App'
 import './styles.css'
 import './authority.css'
 import './accounts.css'
+import './landing.css'
 import 'leaflet/dist/leaflet.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

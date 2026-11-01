@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ApiError, request } from './api'
-import type { Issue, Page, Report, Session } from './types'
+import type { Issue, Page, Report, Role, Session } from './types'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
 import { ProtectedRoute, pagePermissions } from './components/ProtectedRoute'
+import { LandingPage } from './pages/LandingPage'
 import { AuthScreen } from './pages/AuthScreen'
 import { OverviewPage } from './pages/OverviewPage'
 import { ReportPage } from './pages/ReportPage'
@@ -43,6 +44,21 @@ export default function App() {
   const [pending, setPending] = useState<Report[]>([])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+
+  const [authModal, setAuthModal] = useState<{
+    open: boolean
+    role: Role
+    mode: 'login' | 'register'
+  }>({ open: false, role: 'citizen', mode: 'login' })
+
+  const [showPublicSite, setShowPublicSite] = useState(false)
+
+  // Load public issues for both landing page and workspace
+  useEffect(() => {
+    void request<Issue[]>('/api/v1/issues?limit=100')
+      .then((data) => setIssues(data))
+      .catch(() => {})
+  }, [])
 
   const loadDashboard = async (active: Session) => {
     setError('')
@@ -98,18 +114,41 @@ export default function App() {
     setReports([])
     setPending([])
     setPage('overview')
+    setAuthModal({ open: false, role: 'citizen', mode: 'login' })
+    setShowPublicSite(false)
   }
 
   const authenticate = (active: Session) => {
     sessionStorage.setItem('lattice-session', JSON.stringify(active))
     setSession(active)
     setError('')
+    setAuthModal({ open: false, role: 'citizen', mode: 'login' })
+    setShowPublicSite(false)
   }
 
+  // Not logged in: Show Public Website Landing Page by default
   if (!session) {
-    return <AuthScreen onAuthenticated={authenticate} />
+    if (authModal.open) {
+      return (
+        <AuthScreen
+          onAuthenticated={authenticate}
+          onBackToLanding={() => setAuthModal({ open: false, role: 'citizen', mode: 'login' })}
+          initialRole={authModal.role}
+          initialMode={authModal.mode}
+        />
+      )
+    }
+    return (
+      <LandingPage
+        issues={issues}
+        onOpenAuth={(selectedRole = 'citizen', selectedMode = 'login') =>
+          setAuthModal({ open: true, role: selectedRole, mode: selectedMode })
+        }
+      />
+    )
   }
 
+  // Mandatory temporary password change
   if (session.user.must_change_password) {
     return (
       <PasswordChangePage
@@ -137,6 +176,51 @@ export default function App() {
     )
   }
 
+  // Logged-in user previewing public landing page
+  if (showPublicSite) {
+    return (
+      <>
+        <div
+          style={{
+            position: 'sticky',
+            top: 0,
+            zIndex: 1100,
+            background: '#193f2f',
+            color: '#e2ede7',
+            padding: '10px 24px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            fontSize: '13px',
+            borderBottom: '1px solid #143527',
+          }}
+        >
+          <span>
+            👤 Signed in as <strong>{session.user.full_name}</strong> ({session.user.role})
+          </span>
+          <button
+            type="button"
+            className="primary-button"
+            style={{
+              background: '#ffffff',
+              color: '#1e4938',
+              padding: '6px 14px',
+              fontSize: '12px',
+              fontWeight: 700,
+            }}
+            onClick={() => setShowPublicSite(false)}
+          >
+            ← Return to Workspace Dashboard
+          </button>
+        </div>
+        <LandingPage
+          issues={issues}
+          onOpenAuth={() => setShowPublicSite(false)}
+        />
+      </>
+    )
+  }
+
   const onReviewed = async (message: string) => {
     setNotice(message)
     if (session) await loadDashboard(session)
@@ -153,6 +237,7 @@ export default function App() {
           setNotice('')
         }}
         onSignOut={logout}
+        onViewLanding={() => setShowPublicSite(true)}
         reportCount={reports.length}
         pendingCount={pending.length}
         authorityCount={authorityIssues.length}
