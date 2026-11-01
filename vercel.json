@@ -1,25 +1,11 @@
 {
-  "services": {
-    "web": {
-      "root": "frontend/"
-    },
-    "api": {
-      "root": "backend/",
-      "entrypoint": "app.main:app"
-    }
-  },
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm install --prefix frontend && npm run build --prefix frontend",
+  "outputDirectory": "frontend/dist",
   "rewrites": [
     {
-      "source": "/api",
-      "destination": { "service": "api" }
-    },
-    {
-      "source": "/api/(.*)",
-      "destination": { "service": "api" }
-    },
-    {
       "source": "/(.*)",
-      "destination": { "service": "web" }
+      "destination": "/index.html"
     }
   ]
 }
