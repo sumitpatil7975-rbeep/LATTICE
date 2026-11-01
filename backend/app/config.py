@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     )
 
     database_url: str = Field(
-        default="postgresql+asyncpg://lattice:lattice-local@localhost:5432/lattice",
+        default="postgresql+asyncpg://lattice_app.cfnaxwunkqhmlcggvjqs:Lattice2026SecureDbApp!@aws-0-ap-south-1.pooler.supabase.com:5432/postgres",
         validation_alias=AliasChoices("DATABASE_URL", "POSTGRES_URL"),
     )
     aws_endpoint_url_s3: str | None = None

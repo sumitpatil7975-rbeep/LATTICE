@@ -11,6 +11,7 @@ is_cloud_database = (
     database_host.endswith(".neon.tech")
     or database_host.endswith(".supabase.co")
     or database_host.endswith(".supabase.com")
+    or "supabase" in database_host
 )
 connect_args: dict = {"statement_cache_size": 0}
 if is_cloud_database:
