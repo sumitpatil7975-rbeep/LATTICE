@@ -1,3 +1,10 @@
+import {
+  isFirebaseConfigured,
+  registerWithFirebase,
+  loginWithFirebase,
+  fetchIssuesFromFirestore,
+} from './firebase'
+
 export type Role = 'citizen' | 'reviewer' | 'authority' | 'ngo' | 'admin'
 
 export type User = {
@@ -443,6 +450,36 @@ function handleFallbackResponse<T>(path: string, init: RequestInit = {}): T {
 }
 
 export async function request<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
+  // 1. If Firebase is configured, handle auth directly through Firebase Auth & Firestore
+  if (isFirebaseConfigured) {
+    if (path.includes('/api/v1/auth/register') && typeof init.body === 'string') {
+      try {
+        const body = JSON.parse(init.body)
+        const session = await registerWithFirebase(body.email, body.password, body.full_name || '', 'citizen')
+        return { access_token: session.token, token_type: 'bearer', user: session.user } as T
+      } catch (err) {
+        throw new ApiError(err instanceof Error ? err.message : 'Registration failed with Firebase', 400)
+      }
+    }
+    if (path.includes('/api/v1/auth/login') && typeof init.body === 'string') {
+      try {
+        const body = JSON.parse(init.body)
+        const session = await loginWithFirebase(body.email, body.password, body.role)
+        return { access_token: session.token, token_type: 'bearer', user: session.user } as T
+      } catch (err) {
+        throw new ApiError(err instanceof Error ? err.message : 'Login failed with Firebase', 400)
+      }
+    }
+    if (path === '/api/v1/issues?limit=100' && (init.method || 'GET').toUpperCase() === 'GET') {
+      try {
+        const firestoreIssues = await fetchIssuesFromFirestore()
+        if (firestoreIssues.length > 0) return firestoreIssues as T
+      } catch {
+        // Fall back to default issues
+      }
+    }
+  }
+
   const headers = new Headers(init.headers)
   headers.set('Accept', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
