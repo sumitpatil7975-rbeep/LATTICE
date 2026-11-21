@@ -4,6 +4,11 @@ import {
   loginWithFirebase,
   fetchIssuesFromFirestore,
 } from './firebase'
+import {
+  loginWithSupabase,
+  registerWithSupabase,
+  fetchIssuesFromSupabase,
+} from './supabase'
 
 export type Role = 'citizen' | 'reviewer' | 'authority' | 'ngo' | 'admin'
 
@@ -477,6 +482,36 @@ export async function request<T>(path: string, token?: string, init: RequestInit
       } catch {
         // Fall back to default issues
       }
+    }
+  }
+
+  // 2. Direct client-side Web Authentication via Supabase
+  if (path.includes('/api/v1/auth/register') && typeof init.body === 'string') {
+    try {
+      const body = JSON.parse(init.body);
+      const session = await registerWithSupabase(body.email, body.password, body.full_name || '', 'citizen');
+      return { access_token: session.token, token_type: 'bearer', user: session.user } as T;
+    } catch (err) {
+      console.warn('Supabase register notice:', err);
+    }
+  }
+
+  if (path.includes('/api/v1/auth/login') && typeof init.body === 'string') {
+    try {
+      const body = JSON.parse(init.body);
+      const session = await loginWithSupabase(body.email, body.password, body.role);
+      return { access_token: session.token, token_type: 'bearer', user: session.user } as T;
+    } catch (err) {
+      console.warn('Supabase login notice:', err);
+    }
+  }
+
+  if (path === '/api/v1/issues?limit=100' && (init.method || 'GET').toUpperCase() === 'GET') {
+    try {
+      const sbIssues = await fetchIssuesFromSupabase();
+      if (sbIssues.length > 0) return sbIssues as T;
+    } catch {
+      // Fall back
     }
   }
 
