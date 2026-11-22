@@ -9,7 +9,6 @@ export type Page =
   | 'authority-desk'
   | 'volunteer'
   | 'users'
-  | 'password'
 
 export type User = {
   id: string

@@ -19,7 +19,6 @@ export const pagePermissions: Record<Page, Role[]> = {
   'authority-desk': ['authority', 'admin'],
   volunteer: ['ngo', 'admin'],
   users: ['admin'],
-  password: ['citizen', 'reviewer', 'authority', 'ngo', 'admin'],
 }
 
 export function ProtectedRoute({

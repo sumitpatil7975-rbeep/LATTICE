@@ -22,7 +22,6 @@ const pageTitles: Record<Page, string> = {
   'authority-desk': 'Authority Desk',
   volunteer: 'Community Response',
   users: 'User Management',
-  password: 'Change Password',
 }
 
 const roleProfiles: Record<Role, { name: string; email: string }> = {
