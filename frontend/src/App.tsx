@@ -34,7 +34,7 @@ const roleProfiles: Record<Role, { name: string; email: string }> = {
 }
 
 export default function App() {
-  const [page, setPage] = useState<Page>('landing')
+  const [page, setPage] = useState<Page>('overview')
   const [currentRole, setCurrentRole] = useState<Role>('citizen')
   const [issues, setIssues] = useState<Issue[]>([])
   const [authorityIssues, setAuthorityIssues] = useState<Issue[]>([])
