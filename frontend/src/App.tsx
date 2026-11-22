@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ApiError, request } from './api'
+import { request } from './api'
 import type { Issue, Page, Report, Role, Session } from './types'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
 import { ProtectedRoute, pagePermissions } from './components/ProtectedRoute'
 import { LandingPage } from './pages/LandingPage'
-import { AuthScreen } from './pages/AuthScreen'
 import { OverviewPage } from './pages/OverviewPage'
 import { ReportPage } from './pages/ReportPage'
 import { MyReportsPage } from './pages/MyReportsPage'
@@ -13,9 +12,9 @@ import { ReviewPage } from './pages/ReviewPage'
 import { AuthorityDeskPage } from './pages/AuthorityDeskPage'
 import { VolunteerDeskPage } from './pages/VolunteerDeskPage'
 import { AdminUsersPage } from './pages/AdminUsersPage'
-import { PasswordChangePage } from './pages/PasswordChangePage'
 
 const pageTitles: Record<Page, string> = {
+  landing: 'Public Website',
   overview: 'Overview',
   report: 'Report a Hazard',
   'my-reports': 'My Reports',
@@ -26,17 +25,17 @@ const pageTitles: Record<Page, string> = {
   password: 'Change Password',
 }
 
-export default function App() {
-  const [session, setSession] = useState<Session | null>(() => {
-    try {
-      const saved = sessionStorage.getItem('lattice-session')
-      return saved ? (JSON.parse(saved) as Session) : null
-    } catch {
-      return null
-    }
-  })
+const roleProfiles: Record<Role, { name: string; email: string }> = {
+  citizen: { name: 'Sumit Patil (Citizen)', email: 'sumitpatil7975@gmail.com' },
+  reviewer: { name: 'Lead Moderation Reviewer', email: 'reviewer@lattice.org' },
+  authority: { name: 'Municipal Road Authority', email: 'authority@pwd.gov.in' },
+  ngo: { name: 'Street Safe Volunteer (NGO)', email: 'volunteer@streetsafe.org' },
+  admin: { name: 'System Administrator', email: 'admin@lattice.org' },
+}
 
-  const [page, setPage] = useState<Page>('overview')
+export default function App() {
+  const [page, setPage] = useState<Page>('landing')
+  const [currentRole, setCurrentRole] = useState<Role>('citizen')
   const [issues, setIssues] = useState<Issue[]>([])
   const [authorityIssues, setAuthorityIssues] = useState<Issue[]>([])
   const [volunteerIssues, setVolunteerIssues] = useState<Issue[]>([])
@@ -45,33 +44,36 @@ export default function App() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  const [authModal, setAuthModal] = useState<{
-    open: boolean
-    role: Role
-    mode: 'login' | 'register'
-  }>({ open: false, role: 'citizen', mode: 'login' })
+  // Active session generated directly without login barrier
+  const session: Session = useMemo(
+    () => ({
+      token: 'direct_access_token',
+      user: {
+        id: 'usr-' + currentRole,
+        email: roleProfiles[currentRole].email,
+        full_name: roleProfiles[currentRole].name,
+        role: currentRole,
+        must_change_password: false,
+      },
+    }),
+    [currentRole]
+  )
 
-  const [showPublicSite, setShowPublicSite] = useState(false)
-
-  // Load public issues for both landing page and workspace
-  useEffect(() => {
-    void request<Issue[]>('/api/v1/issues?limit=100')
-      .then((data) => setIssues(data))
-      .catch(() => {})
-  }, [])
-
-  const loadDashboard = async (active: Session) => {
-    setError('')
+  const loadData = async (activeRole: Role) => {
     try {
-      const managesIssues = active.user.role === 'admin' || active.user.role === 'authority'
-      const supportsCommunity = active.user.role === 'ngo' || active.user.role === 'admin'
-      const canReview = active.user.role === 'admin' || active.user.role === 'reviewer'
+      const managesIssues = activeRole === 'admin' || activeRole === 'authority'
+      const supportsCommunity = activeRole === 'ngo' || activeRole === 'admin'
+      const canReview = activeRole === 'admin' || activeRole === 'reviewer'
 
       const [issueRows, reportRows, authorityRows, volunteerRows] = await Promise.all([
         request<Issue[]>('/api/v1/issues?limit=100'),
-        request<Report[]>('/api/v1/reports/mine', active.token),
-        managesIssues ? request<Issue[]>('/api/v1/issues/authority', active.token) : Promise.resolve([]),
-        supportsCommunity ? request<Issue[]>('/api/v1/issues/volunteer', active.token) : Promise.resolve([]),
+        request<Report[]>('/api/v1/reports/mine', 'direct_token'),
+        managesIssues
+          ? request<Issue[]>('/api/v1/issues/authority', 'direct_token')
+          : Promise.resolve([]),
+        supportsCommunity
+          ? request<Issue[]>('/api/v1/issues/volunteer', 'direct_token')
+          : Promise.resolve([]),
       ])
 
       setIssues(issueRows)
@@ -80,24 +82,18 @@ export default function App() {
       setReports(reportRows)
 
       if (canReview) {
-        setPending(await request<Report[]>('/api/v1/reports/pending', active.token))
+        setPending(await request<Report[]>('/api/v1/reports/pending', 'direct_token'))
       } else {
         setPending([])
       }
-    } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 401) {
-        logout()
-      } else {
-        setError(cause instanceof Error ? cause.message : 'Could not load your dashboard')
-      }
+    } catch (err) {
+      console.warn('Dashboard load notice:', err)
     }
   }
 
   useEffect(() => {
-    if (session) {
-      void loadDashboard(session)
-    }
-  }, [session?.token])
+    void loadData(currentRole)
+  }, [currentRole])
 
   const openCount = useMemo(() => issues.length, [issues])
   const resolvedCount = useMemo(
@@ -105,127 +101,21 @@ export default function App() {
     [reports]
   )
 
-  const logout = () => {
-    sessionStorage.removeItem('lattice-session')
-    setSession(null)
-    setIssues([])
-    setAuthorityIssues([])
-    setVolunteerIssues([])
-    setReports([])
-    setPending([])
-    setPage('overview')
-    setAuthModal({ open: false, role: 'citizen', mode: 'login' })
-    setShowPublicSite(false)
-  }
-
-  const authenticate = (active: Session) => {
-    sessionStorage.setItem('lattice-session', JSON.stringify(active))
-    setSession(active)
-    setError('')
-    setAuthModal({ open: false, role: 'citizen', mode: 'login' })
-    setShowPublicSite(false)
-  }
-
-  // Not logged in: Show Public Website Landing Page by default
-  if (!session) {
-    if (authModal.open) {
-      return (
-        <AuthScreen
-          onAuthenticated={authenticate}
-          onBackToLanding={() => setAuthModal({ open: false, role: 'citizen', mode: 'login' })}
-          initialRole={authModal.role}
-          initialMode={authModal.mode}
-        />
-      )
+  const handleNavigate = (targetPage: Page, targetRole?: Role) => {
+    if (targetRole) {
+      setCurrentRole(targetRole)
     }
-    return (
-      <LandingPage
-        issues={issues}
-        onOpenAuth={(selectedRole = 'citizen', selectedMode = 'login') =>
-          setAuthModal({ open: true, role: selectedRole, mode: selectedMode })
-        }
-      />
-    )
+    setPage(targetPage)
+    setError('')
+    setNotice('')
   }
 
-  // Mandatory temporary password change
-  if (session.user.must_change_password) {
-    return (
-      <PasswordChangePage
-        session={session}
-        required
-        onChanged={(active) => {
-          authenticate(active)
-          setPage('overview')
-        }}
-        onSignOut={logout}
-      />
-    )
+  // 1. If on Landing Page: Show Public Civic Website
+  if (page === 'landing') {
+    return <LandingPage issues={issues} onNavigate={handleNavigate} />
   }
 
-  if (page === 'password') {
-    return (
-      <PasswordChangePage
-        session={session}
-        onChanged={(active) => {
-          authenticate(active)
-          setPage('overview')
-        }}
-        onCancel={() => setPage('overview')}
-      />
-    )
-  }
-
-  // Logged-in user previewing public landing page
-  if (showPublicSite) {
-    return (
-      <>
-        <div
-          style={{
-            position: 'sticky',
-            top: 0,
-            zIndex: 1100,
-            background: '#193f2f',
-            color: '#e2ede7',
-            padding: '10px 24px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            fontSize: '13px',
-            borderBottom: '1px solid #143527',
-          }}
-        >
-          <span>
-            👤 Signed in as <strong>{session.user.full_name}</strong> ({session.user.role})
-          </span>
-          <button
-            type="button"
-            className="primary-button"
-            style={{
-              background: '#ffffff',
-              color: '#1e4938',
-              padding: '6px 14px',
-              fontSize: '12px',
-              fontWeight: 700,
-            }}
-            onClick={() => setShowPublicSite(false)}
-          >
-            ← Return to Workspace Dashboard
-          </button>
-        </div>
-        <LandingPage
-          issues={issues}
-          onOpenAuth={() => setShowPublicSite(false)}
-        />
-      </>
-    )
-  }
-
-  const onReviewed = async (message: string) => {
-    setNotice(message)
-    if (session) await loadDashboard(session)
-  }
-
+  // 2. Direct Workspace Access (No Login Required)
   return (
     <div className="app-shell">
       <Sidebar
@@ -236,15 +126,22 @@ export default function App() {
           setError('')
           setNotice('')
         }}
-        onSignOut={logout}
-        onViewLanding={() => setShowPublicSite(true)}
+        onViewLanding={() => setPage('landing')}
         reportCount={reports.length}
         pendingCount={pending.length}
         authorityCount={authorityIssues.length}
         volunteerCount={volunteerIssues.length}
       />
       <main className="main-area">
-        <Topbar page={page} pageTitle={pageTitles[page]} session={session} />
+        <Topbar
+          page={page}
+          pageTitle={pageTitles[page]}
+          session={session}
+          onRoleChange={(newRole) => {
+            setCurrentRole(newRole)
+            setNotice(`Switched to ${newRole.toUpperCase()} view. All permissions updated.`)
+          }}
+        />
         <div className="content-wrap">
           {error && (
             <div className="alert error-alert" role="alert">
@@ -263,6 +160,7 @@ export default function App() {
             currentRole={session.user.role}
             allowedRoles={pagePermissions[page]}
             onNavigateHome={() => setPage('overview')}
+            onSwitchRole={(role) => setCurrentRole(role)}
           >
             {page === 'overview' && (
               <OverviewPage
@@ -271,7 +169,7 @@ export default function App() {
                 reports={reports}
                 openCount={openCount}
                 resolvedCount={resolvedCount}
-                canReport={session.user.role === 'citizen' || session.user.role === 'admin'}
+                canReport={true}
                 onReport={() => setPage('report')}
                 onBrowse={() =>
                   setPage(
@@ -290,9 +188,9 @@ export default function App() {
               <ReportPage
                 token={session.token}
                 onCreated={async () => {
-                  await loadDashboard(session)
+                  await loadData(currentRole)
                   setPage('my-reports')
-                  setNotice('Your report has been saved and sent to the review queue.')
+                  setNotice('Your road hazard report has been saved and sent to the review queue.')
                 }}
               />
             )}
@@ -300,24 +198,27 @@ export default function App() {
               <MyReportsPage reports={reports} issues={issues} token={session.token} />
             )}
             {page === 'review' && (
-              <ReviewPage reports={pending} token={session.token} onReviewed={onReviewed} />
+              <ReviewPage
+                reports={pending}
+                token={session.token}
+                onReviewed={async (msg) => {
+                  setNotice(msg)
+                  await loadData(currentRole)
+                }}
+              />
             )}
             {page === 'authority-desk' && (
               <AuthorityDeskPage
                 issues={authorityIssues}
                 token={session.token}
-                onChanged={() => {
-                  if (session) void loadDashboard(session)
-                }}
+                onChanged={() => void loadData(currentRole)}
               />
             )}
             {page === 'volunteer' && (
               <VolunteerDeskPage
                 issues={volunteerIssues}
                 token={session.token}
-                onChanged={() => {
-                  if (session) void loadDashboard(session)
-                }}
+                onChanged={() => void loadData(currentRole)}
               />
             )}
             {page === 'users' && <AdminUsersPage token={session.token} />}

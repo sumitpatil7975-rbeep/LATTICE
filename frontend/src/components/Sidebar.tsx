@@ -5,8 +5,7 @@ interface SidebarProps {
   session: Session
   page: Page
   onPageChange: (next: Page) => void
-  onSignOut: () => void
-  onViewLanding?: () => void
+  onViewLanding: () => void
   reportCount?: number
   pendingCount?: number
   authorityCount?: number
@@ -17,20 +16,20 @@ export function Sidebar({
   session,
   page,
   onPageChange,
-  onSignOut,
   onViewLanding,
   reportCount,
   pendingCount,
   authorityCount,
   volunteerCount,
 }: SidebarProps) {
+  const isCitizen = session.user.role === 'citizen' || session.user.role === 'admin'
   const canReview = session.user.role === 'admin' || session.user.role === 'reviewer'
   const canManageIssues = session.user.role === 'admin' || session.user.role === 'authority'
   const canVolunteer = session.user.role === 'ngo' || session.user.role === 'admin'
 
   const navItems: { id: Page; label: string; icon: string; count?: number }[] = [
     { id: 'overview', label: 'Overview', icon: 'grid' },
-    ...(session.user.role === 'citizen' || session.user.role === 'admin'
+    ...(isCitizen
       ? [
           { id: 'report' as Page, label: 'Report a hazard', icon: 'plus' },
           {
@@ -41,7 +40,6 @@ export function Sidebar({
           },
         ]
       : []),
-    { id: 'password', label: 'Change password', icon: 'key' },
     ...(canReview
       ? [
           {
@@ -99,17 +97,21 @@ export function Sidebar({
 
       <div className="side-label">CIVIC WORKSPACE</div>
       <nav className="side-nav" aria-label="Main navigation">
-        {onViewLanding && (
-          <button
-            type="button"
-            className="nav-link"
-            style={{ color: '#2d6a4f', background: 'rgba(45, 106, 79, 0.08)', fontWeight: 600, marginBottom: '6px' }}
-            onClick={onViewLanding}
-          >
-            <Icon name="grid" />
-            <span>Public Website</span>
-          </button>
-        )}
+        <button
+          type="button"
+          className={`nav-link ${page === 'landing' ? 'active' : ''}`}
+          style={{
+            color: '#2d6a4f',
+            background: 'rgba(45, 106, 79, 0.08)',
+            fontWeight: 700,
+            marginBottom: '8px',
+          }}
+          onClick={onViewLanding}
+        >
+          <Icon name="grid" />
+          <span>🌐 Public Website</span>
+        </button>
+
         {navItems.map((item) => (
           <button
             key={item.id}
@@ -126,8 +128,8 @@ export function Sidebar({
 
       <div className="side-footnote">
         <div className="side-spark">✳</div>
-        <strong>Safer streets start with seeing.</strong>
-        <span>Small reports. Visible progress. Better roads.</span>
+        <strong>Open Civic Access.</strong>
+        <span>Switch roles anytime using the top bar.</span>
       </div>
 
       <div className="profile-row">
@@ -136,16 +138,8 @@ export function Sidebar({
         </div>
         <div className="profile-copy">
           <strong>{session.user.full_name || 'Civic User'}</strong>
-          <span>{session.user.role.replace('_', ' ')}</span>
+          <span>Role: {session.user.role.toUpperCase()}</span>
         </div>
-        <button
-          className="icon-button logout-button"
-          type="button"
-          title="Sign out"
-          onClick={onSignOut}
-        >
-          <Icon name="logout" />
-        </button>
       </div>
     </aside>
   )

@@ -1,6 +1,7 @@
 export type Role = 'citizen' | 'reviewer' | 'authority' | 'ngo' | 'admin'
 
 export type Page =
+  | 'landing'
   | 'overview'
   | 'report'
   | 'my-reports'

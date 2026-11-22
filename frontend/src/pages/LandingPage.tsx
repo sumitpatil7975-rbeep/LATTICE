@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react'
-import type { Issue, Role } from '../types'
+import type { Issue, Page, Role } from '../types'
 import { Icon } from '../components/Icon'
 import { MapView } from '../components/MapView'
 
 interface LandingPageProps {
   issues: Issue[]
-  onOpenAuth: (role?: Role, mode?: 'login' | 'register') => void
+  onNavigate: (targetPage: Page, targetRole?: Role) => void
 }
 
-export function LandingPage({ issues, onOpenAuth }: LandingPageProps) {
+export function LandingPage({ issues, onNavigate }: LandingPageProps) {
   const [activeFilter, setActiveFilter] = useState<'all' | 'open' | 'in_progress' | 'resolved'>('all')
 
   const filteredIssues = useMemo(() => {
@@ -53,14 +53,14 @@ export function LandingPage({ issues, onOpenAuth }: LandingPageProps) {
             <button
               type="button"
               className="text-button portal-link"
-              onClick={() => onOpenAuth('citizen', 'login')}
+              onClick={() => onNavigate('overview', 'citizen')}
             >
-              Sign in
+              Enter Workspace →
             </button>
             <button
               type="button"
               className="primary-button cta-button"
-              onClick={() => onOpenAuth('citizen', 'register')}
+              onClick={() => onNavigate('report', 'citizen')}
             >
               <Icon name="plus" size={15} />
               Report Hazard
@@ -89,7 +89,7 @@ export function LandingPage({ issues, onOpenAuth }: LandingPageProps) {
             <button
               type="button"
               className="primary-button hero-cta"
-              onClick={() => onOpenAuth('citizen', 'register')}
+              onClick={() => onNavigate('report', 'citizen')}
             >
               <Icon name="plus" size={17} />
               Report a Road Hazard
@@ -171,7 +171,7 @@ export function LandingPage({ issues, onOpenAuth }: LandingPageProps) {
           <button
             type="button"
             className="text-button"
-            onClick={() => onOpenAuth('citizen', 'register')}
+            onClick={() => onNavigate('report', 'citizen')}
           >
             Submit a hazard at your location →
           </button>
@@ -282,9 +282,9 @@ export function LandingPage({ issues, onOpenAuth }: LandingPageProps) {
       <section id="stakeholders" className="landing-section ecosystem-section">
         <div className="section-header">
           <span className="eyebrow muted">MULTI-STAKEHOLDER GOVERNANCE</span>
-          <h2>Tailored Portals for Every Civic Role</h2>
+          <h2>Tailored Desks for Every Civic Role</h2>
           <p>
-            LATTICE brings together all four key actors needed to solve urban infrastructure degradation:
+            LATTICE provides dedicated interfaces for each stakeholder group. Click any desk to open it directly:
           </p>
         </div>
 
@@ -301,9 +301,9 @@ export function LandingPage({ issues, onOpenAuth }: LandingPageProps) {
             <button
               type="button"
               className="text-button"
-              onClick={() => onOpenAuth('citizen', 'register')}
+              onClick={() => onNavigate('report', 'citizen')}
             >
-              Citizen Portal →
+              Open Citizen Desk →
             </button>
           </div>
 
@@ -319,9 +319,9 @@ export function LandingPage({ issues, onOpenAuth }: LandingPageProps) {
             <button
               type="button"
               className="text-button"
-              onClick={() => onOpenAuth('reviewer', 'login')}
+              onClick={() => onNavigate('review', 'reviewer')}
             >
-              Reviewer Portal →
+              Open Reviewer Queue →
             </button>
           </div>
 
@@ -337,9 +337,9 @@ export function LandingPage({ issues, onOpenAuth }: LandingPageProps) {
             <button
               type="button"
               className="text-button"
-              onClick={() => onOpenAuth('authority', 'login')}
+              onClick={() => onNavigate('authority-desk', 'authority')}
             >
-              Authority Desk →
+              Open Authority Desk →
             </button>
           </div>
 
@@ -355,9 +355,9 @@ export function LandingPage({ issues, onOpenAuth }: LandingPageProps) {
             <button
               type="button"
               className="text-button"
-              onClick={() => onOpenAuth('ngo', 'login')}
+              onClick={() => onNavigate('volunteer', 'ngo')}
             >
-              Volunteer Desk →
+              Open Volunteer Desk →
             </button>
           </div>
         </div>
@@ -378,9 +378,9 @@ export function LandingPage({ issues, onOpenAuth }: LandingPageProps) {
             <button
               type="button"
               className="primary-button cta-large"
-              onClick={() => onOpenAuth('citizen', 'register')}
+              onClick={() => onNavigate('overview', 'citizen')}
             >
-              Join the LATTICE Community
+              Enter LATTICE Platform →
             </button>
           </div>
         </div>
@@ -406,13 +406,13 @@ export function LandingPage({ issues, onOpenAuth }: LandingPageProps) {
           </div>
 
           <div className="footer-col">
-            <h4>Quick Access</h4>
+            <h4>Quick Desks</h4>
             <ul>
-              <li><button type="button" onClick={() => onOpenAuth('citizen', 'login')}>Citizen Login</button></li>
-              <li><button type="button" onClick={() => onOpenAuth('reviewer', 'login')}>Reviewer Queue</button></li>
-              <li><button type="button" onClick={() => onOpenAuth('authority', 'login')}>Authority Desk</button></li>
-              <li><button type="button" onClick={() => onOpenAuth('ngo', 'login')}>NGO Desk</button></li>
-              <li><button type="button" onClick={() => onOpenAuth('admin', 'login')}>Admin Console</button></li>
+              <li><button type="button" onClick={() => onNavigate('report', 'citizen')}>Report a Hazard</button></li>
+              <li><button type="button" onClick={() => onNavigate('review', 'reviewer')}>Reviewer Queue</button></li>
+              <li><button type="button" onClick={() => onNavigate('authority-desk', 'authority')}>Authority Desk</button></li>
+              <li><button type="button" onClick={() => onNavigate('volunteer', 'ngo')}>NGO Desk</button></li>
+              <li><button type="button" onClick={() => onNavigate('users', 'admin')}>Admin Console</button></li>
             </ul>
           </div>
 

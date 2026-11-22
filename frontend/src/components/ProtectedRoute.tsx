@@ -6,13 +6,15 @@ interface ProtectedRouteProps {
   currentRole: Role
   allowedRoles: Role[]
   onNavigateHome: () => void
+  onSwitchRole?: (role: Role) => void
   children: React.ReactNode
 }
 
 export const pagePermissions: Record<Page, Role[]> = {
+  landing: ['citizen', 'reviewer', 'authority', 'ngo', 'admin'],
   overview: ['citizen', 'reviewer', 'authority', 'ngo', 'admin'],
-  report: ['citizen', 'admin'],
-  'my-reports': ['citizen', 'admin'],
+  report: ['citizen', 'reviewer', 'authority', 'ngo', 'admin'],
+  'my-reports': ['citizen', 'reviewer', 'authority', 'ngo', 'admin'],
   review: ['reviewer', 'admin'],
   'authority-desk': ['authority', 'admin'],
   volunteer: ['ngo', 'admin'],
@@ -24,9 +26,11 @@ export function ProtectedRoute({
   currentRole,
   allowedRoles,
   onNavigateHome,
+  onSwitchRole,
   children,
 }: ProtectedRouteProps) {
   if (!allowedRoles.includes(currentRole)) {
+    const recommendedRole = allowedRoles[0]
     return (
       <div
         className="panel"
@@ -52,22 +56,37 @@ export function ProtectedRoute({
         >
           <Icon name="key" size={26} />
         </div>
-        <span className="eyebrow muted">PROTECTED CIVIC WORKSPACE</span>
-        <h2 style={{ fontSize: '1.5rem', margin: '0.5rem 0' }}>Access Restricted</h2>
+        <span className="eyebrow muted">ROLE-SPECIFIC WORKSPACE</span>
+        <h2 style={{ fontSize: '1.5rem', margin: '0.5rem 0' }}>Role View Restricted</h2>
         <p
           style={{
             color: '#64748b',
             fontSize: '0.95rem',
-            lineHeight: '1.6',
+            lineHeight: 1.6,
             marginBottom: '1.5rem',
           }}
         >
-          Your account role (<strong>{currentRole}</strong>) does not have authorization to view
-          this section. Please contact your administrator if you require elevated permissions.
+          This workspace is designated for <strong>{allowedRoles.join(' or ')}</strong> roles.
+          You are currently viewing as <strong>{currentRole}</strong>.
         </p>
-        <button className="primary-button small" type="button" onClick={onNavigateHome}>
-          Return to Overview <Icon name="arrow" size={14} />
-        </button>
+        <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
+          {onSwitchRole && (
+            <button
+              className="primary-button"
+              type="button"
+              onClick={() => onSwitchRole(recommendedRole)}
+            >
+              Switch to {recommendedRole.toUpperCase()} View
+            </button>
+          )}
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={onNavigateHome}
+          >
+            Return to Overview
+          </button>
+        </div>
       </div>
     )
   }
