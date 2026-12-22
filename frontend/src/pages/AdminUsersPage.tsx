@@ -1,13 +1,79 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { request } from '../api'
-import type { User } from '../types'
+import type { Report, User } from '../types'
 import { Icon } from '../components/Icon'
 
 interface AdminUsersPageProps {
   token: string
+  reports: Report[]
 }
 
-export function AdminUsersPage({ token }: AdminUsersPageProps) {
+function ReportStatusChart({ reports }: { reports: Report[] }) {
+  const total = reports.length
+  const slices = [
+    { label: 'Verified / done', count: reports.filter((report) => report.status === 'verified').length, color: '#4389ec' },
+    { label: 'Awaiting review', count: reports.filter((report) => report.status === 'pending_review').length, color: '#ff760d' },
+    { label: 'Not approved', count: reports.filter((report) => report.status === 'rejected').length, color: '#e84336' },
+    { label: 'Other status', count: reports.filter((report) => !['verified', 'pending_review', 'rejected'].includes(report.status)).length, color: '#48bbc5' },
+  ]
+
+  let angle = -90
+  const wedges = slices.filter((slice) => slice.count > 0).map((slice) => {
+    const start = angle
+    angle += (slice.count / total) * 360
+    const end = angle
+    const toPoint = (degrees: number) => {
+      const radians = (degrees * Math.PI) / 180
+      return [100 + 82 * Math.cos(radians), 100 + 82 * Math.sin(radians)]
+    }
+    const [startX, startY] = toPoint(start)
+    const [endX, endY] = toPoint(end)
+    const path = slice.count === total
+      ? ''
+      : `M 100 100 L ${startX} ${startY} A 82 82 0 ${end - start > 180 ? 1 : 0} 1 ${endX} ${endY} Z`
+    return { ...slice, path }
+  })
+
+  return (
+    <section className="panel admin-report-chart" aria-labelledby="admin-report-chart-title">
+      <div className="panel-heading">
+        <div>
+          <span className="eyebrow muted">REPORT PROGRESS</span>
+          <h2 id="admin-report-chart-title">Completed and to do</h2>
+          <p>All submitted reports grouped by their current review status.</p>
+        </div>
+        <div className="small-stat">
+          <strong>{total.toString().padStart(2, '0')}</strong>
+          <span>Total reports</span>
+        </div>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', alignItems: 'center', gap: 20, marginTop: 16 }}>
+        <svg viewBox="0 0 200 200" role="img" aria-labelledby="admin-report-chart-title admin-report-chart-description" style={{ display: 'block', width: 'min(100%, 250px)', margin: '0 auto' }}>
+          <desc id="admin-report-chart-description">{slices.map((slice) => `${slice.label}: ${slice.count}`).join('. ')}</desc>
+          {total === 0 ? (
+            <circle cx="100" cy="100" r="82" fill="#e6eae5" />
+          ) : wedges.map((wedge) => wedge.path ? (
+            <path key={wedge.label} d={wedge.path} fill={wedge.color} />
+          ) : (
+            <circle key={wedge.label} cx="100" cy="100" r="82" fill={wedge.color} />
+          ))}
+        </svg>
+        <div style={{ display: 'grid', gap: 14 }}>
+          {slices.map((slice) => (
+            <div key={slice.label} style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#68766c', fontSize: 12 }}>
+              <i aria-hidden="true" style={{ width: 11, height: 11, borderRadius: 3, background: slice.color, flex: 'none' }} />
+              <span>{slice.label}</span>
+              <strong style={{ marginLeft: 'auto', color: '#273d30', fontSize: 18 }}>{slice.count}</strong>
+            </div>
+          ))}
+          {!total && <p style={{ color: '#879289', fontSize: 11, margin: 0 }}>No reports have been submitted yet.</p>}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+export function AdminUsersPage({ token, reports }: AdminUsersPageProps) {
   const [users, setUsers] = useState<User[]>([])
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
@@ -53,11 +119,11 @@ export function AdminUsersPage({ token }: AdminUsersPageProps) {
     <>
       <div className="page-heading">
         <div>
-          <span className="eyebrow muted">ACCOUNT ACCESS</span>
+          <span className="eyebrow muted">ADMINISTRATION</span>
           <h1>
-            User management<span className="heading-period">.</span>
+            Admin portal<span className="heading-period">.</span>
           </h1>
-          <p>Create accounts for reviewers, authorities, and other administrators.</p>
+          <p>Track report progress and manage staff access.</p>
         </div>
         <div className="small-stat">
           <strong>{users.length.toString().padStart(2, '0')}</strong>
@@ -80,6 +146,7 @@ export function AdminUsersPage({ token }: AdminUsersPageProps) {
           </button>
         </div>
       )}
+      <ReportStatusChart reports={reports} />
       <div className="user-management-grid">
         <form className="panel staff-form" onSubmit={(event) => void create(event)}>
           <div className="form-section-heading">

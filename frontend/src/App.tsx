@@ -172,7 +172,6 @@ export default function App() {
                 user={session.user}
                 issues={issues}
                 reports={reports}
-                adminReports={adminReports}
                 openCount={openCount}
                 resolvedCount={resolvedCount}
                 canReport={true}
@@ -227,7 +226,7 @@ export default function App() {
                 onChanged={() => void loadData(session.user.role)}
               />
             )}
-            {page === 'users' && <AdminUsersPage token={session.token} />}
+            {page === 'users' && <AdminUsersPage token={session.token} reports={adminReports} />}
           </ProtectedRoute>
         </div>
       </main>
