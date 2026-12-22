@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient, type Session as SupabaseSession } from '@supabase/supabase-js'
 import type { Issue, Report, Role, Session, User } from './types'
 
 export const SUPABASE_URL =
@@ -10,13 +10,29 @@ export const SUPABASE_ANON_KEY =
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
 
+export function sessionFromSupabase(session: SupabaseSession): Session {
+  const user = session.user
+  const validRoles: Role[] = ['citizen', 'reviewer', 'authority', 'ngo', 'admin']
+  const appRole = user.app_metadata?.role
+  const role: Role = validRoles.includes(appRole) ? appRole : 'citizen'
+  const email = user.email || ''
+  const fullName = user.user_metadata?.full_name || email.split('@')[0] || 'LATTICE user'
+  const profile: User = {
+    id: user.id,
+    email,
+    full_name: fullName,
+    role,
+    must_change_password: false,
+  }
+  return { token: session.access_token, user: profile }
+}
+
 /**
  * Direct client-side Web Authentication via Supabase
  */
 export async function loginWithSupabase(
   email: string,
-  password: string,
-  expectedRole?: Role
+  password: string
 ): Promise<Session> {
   const { data, error } = await supabase.auth.signInWithPassword({
     email: email.trim().toLowerCase(),
@@ -24,32 +40,12 @@ export async function loginWithSupabase(
   })
 
   if (error) {
-    // If user does not exist yet in Supabase Auth, try signing them up automatically
-    if (error.message.toLowerCase().includes('invalid login credentials')) {
-      return registerWithSupabase(email, password, '', expectedRole || 'citizen')
-    }
     throw new Error(error.message)
   }
 
-  const sbUser = data.user
-  const token = data.session?.access_token || 'sb_token_' + Date.now()
-
-  // Fetch or default role & name
-  const meta = sbUser?.user_metadata || {}
-  const fullName =
-    meta.full_name ||
-    email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-  const role: Role = expectedRole || meta.role || 'citizen'
-
-  const userProfile: User = {
-    id: sbUser?.id || 'usr-' + Date.now(),
-    email: email.toLowerCase(),
-    full_name: fullName,
-    role,
-    must_change_password: false,
-  }
-
-  return { token, user: userProfile }
+  const token = data.session?.access_token
+  if (!token) throw new Error('Supabase did not return a sign-in session. Please try again.')
+  return sessionFromSupabase(data.session)
 }
 
 /**
@@ -58,8 +54,7 @@ export async function loginWithSupabase(
 export async function registerWithSupabase(
   email: string,
   password: string,
-  fullName: string,
-  role: Role = 'citizen'
+  fullName: string
 ): Promise<Session> {
   const cleanEmail = email.trim().toLowerCase()
   const namePart = fullName.trim() || cleanEmail.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
@@ -70,7 +65,6 @@ export async function registerWithSupabase(
     options: {
       data: {
         full_name: namePart,
-        role,
       },
     },
   })
@@ -79,31 +73,12 @@ export async function registerWithSupabase(
     throw new Error(error.message)
   }
 
-  const sbUser = data.user
-  const token = data.session?.access_token || 'sb_token_' + Date.now()
-
-  const userProfile: User = {
-    id: sbUser?.id || 'usr-' + Date.now(),
-    email: cleanEmail,
-    full_name: namePart,
-    role,
-    must_change_password: false,
+  const token = data.session?.access_token
+  if (!token) {
+    throw new Error('Check your email for a confirmation link, then sign in to LATTICE.')
   }
 
-  // Also insert or sync into public users table
-  try {
-    await supabase.from('users').upsert({
-      id: userProfile.id,
-      email: cleanEmail,
-      full_name: namePart,
-      role,
-      created_at: new Date().toISOString(),
-    })
-  } catch {
-    // RLS or public schema sync non-blocking
-  }
-
-  return { token, user: userProfile }
+  return sessionFromSupabase(data.session!)
 }
 
 /**

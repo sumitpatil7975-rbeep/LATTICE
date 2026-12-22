@@ -489,7 +489,7 @@ export async function request<T>(path: string, token?: string, init: RequestInit
   if (path.includes('/api/v1/auth/register') && typeof init.body === 'string') {
     try {
       const body = JSON.parse(init.body);
-      const session = await registerWithSupabase(body.email, body.password, body.full_name || '', 'citizen');
+      const session = await registerWithSupabase(body.email, body.password, body.full_name || '');
       return { access_token: session.token, token_type: 'bearer', user: session.user } as T;
     } catch (err) {
       console.warn('Supabase register notice:', err);
@@ -499,7 +499,7 @@ export async function request<T>(path: string, token?: string, init: RequestInit
   if (path.includes('/api/v1/auth/login') && typeof init.body === 'string') {
     try {
       const body = JSON.parse(init.body);
-      const session = await loginWithSupabase(body.email, body.password, body.role);
+      const session = await loginWithSupabase(body.email, body.password);
       return { access_token: session.token, token_type: 'bearer', user: session.user } as T;
     } catch (err) {
       console.warn('Supabase login notice:', err);

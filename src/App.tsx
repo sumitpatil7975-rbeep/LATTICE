@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { request } from './api'
 import type { Issue, Page, Report, Role, Session } from './types'
+import { sessionFromSupabase, supabase } from './supabase'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
 import { ProtectedRoute, pagePermissions } from './components/ProtectedRoute'
@@ -12,6 +13,7 @@ import { ReviewPage } from './pages/ReviewPage'
 import { AuthorityDeskPage } from './pages/AuthorityDeskPage'
 import { VolunteerDeskPage } from './pages/VolunteerDeskPage'
 import { AdminUsersPage } from './pages/AdminUsersPage'
+import { AuthScreen } from './pages/AuthScreen'
 
 const pageTitles: Record<Page, string> = {
   landing: 'Public Website',
@@ -24,17 +26,9 @@ const pageTitles: Record<Page, string> = {
   users: 'User Management',
 }
 
-const roleProfiles: Record<Role, { name: string; email: string }> = {
-  citizen: { name: 'Sumit Patil (Citizen)', email: 'sumitpatil7975@gmail.com' },
-  reviewer: { name: 'Lead Moderation Reviewer', email: 'reviewer@lattice.org' },
-  authority: { name: 'Municipal Road Authority', email: 'authority@pwd.gov.in' },
-  ngo: { name: 'Street Safe Volunteer (NGO)', email: 'volunteer@streetsafe.org' },
-  admin: { name: 'System Administrator', email: 'admin@lattice.org' },
-}
-
 export default function App() {
   const [page, setPage] = useState<Page>('overview')
-  const [currentRole, setCurrentRole] = useState<Role>('citizen')
+  const [session, setSession] = useState<Session | null>(null)
   const [issues, setIssues] = useState<Issue[]>([])
   const [authorityIssues, setAuthorityIssues] = useState<Issue[]>([])
   const [volunteerIssues, setVolunteerIssues] = useState<Issue[]>([])
@@ -43,20 +37,20 @@ export default function App() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  // Active session generated directly without login barrier
-  const session: Session = useMemo(
-    () => ({
-      token: 'direct_access_token',
-      user: {
-        id: 'usr-' + currentRole,
-        email: roleProfiles[currentRole].email,
-        full_name: roleProfiles[currentRole].name,
-        role: currentRole,
-        must_change_password: false,
-      },
-    }),
-    [currentRole]
-  )
+  useEffect(() => {
+    let mounted = true
+    void supabase.auth.getSession().then(({ data }) => {
+      if (mounted && data.session) setSession(sessionFromSupabase(data.session))
+    })
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, authSession) => {
+      if (!mounted) return
+      setSession(authSession ? sessionFromSupabase(authSession) : null)
+    })
+    return () => {
+      mounted = false
+      listener.subscription.unsubscribe()
+    }
+  }, [])
 
   const loadData = async (activeRole: Role) => {
     try {
@@ -66,12 +60,12 @@ export default function App() {
 
       const [issueRows, reportRows, authorityRows, volunteerRows] = await Promise.all([
         request<Issue[]>('/api/v1/issues?limit=100'),
-        request<Report[]>('/api/v1/reports/mine', 'direct_token'),
+        request<Report[]>('/api/v1/reports/mine', session?.token),
         managesIssues
-          ? request<Issue[]>('/api/v1/issues/authority', 'direct_token')
+          ? request<Issue[]>('/api/v1/issues/authority', session?.token)
           : Promise.resolve([]),
         supportsCommunity
-          ? request<Issue[]>('/api/v1/issues/volunteer', 'direct_token')
+          ? request<Issue[]>('/api/v1/issues/volunteer', session?.token)
           : Promise.resolve([]),
       ])
 
@@ -81,7 +75,7 @@ export default function App() {
       setReports(reportRows)
 
       if (canReview) {
-        setPending(await request<Report[]>('/api/v1/reports/pending', 'direct_token'))
+        setPending(await request<Report[]>('/api/v1/reports/pending', session?.token))
       } else {
         setPending([])
       }
@@ -91,8 +85,8 @@ export default function App() {
   }
 
   useEffect(() => {
-    void loadData(currentRole)
-  }, [currentRole])
+    if (session) void loadData(session.user.role)
+  }, [session?.token])
 
   const openCount = useMemo(() => issues.length, [issues])
   const resolvedCount = useMemo(
@@ -100,13 +94,25 @@ export default function App() {
     [reports]
   )
 
-  const handleNavigate = (targetPage: Page, targetRole?: Role) => {
-    if (targetRole) {
-      setCurrentRole(targetRole)
-    }
+  const handleNavigate = (targetPage: Page) => {
     setPage(targetPage)
     setError('')
     setNotice('')
+  }
+
+  const logout = async () => {
+    await supabase.auth.signOut()
+    setSession(null)
+    setIssues([])
+    setAuthorityIssues([])
+    setVolunteerIssues([])
+    setReports([])
+    setPending([])
+    setPage('overview')
+  }
+
+  if (!session) {
+    return <AuthScreen onAuthenticated={setSession} />
   }
 
   // 1. If on Landing Page: Show Public Civic Website
@@ -136,10 +142,7 @@ export default function App() {
           page={page}
           pageTitle={pageTitles[page]}
           session={session}
-          onRoleChange={(newRole) => {
-            setCurrentRole(newRole)
-            setNotice(`Switched to ${newRole.toUpperCase()} view. All permissions updated.`)
-          }}
+          onSignOut={() => void logout()}
         />
         <div className="content-wrap">
           {error && (
@@ -159,7 +162,6 @@ export default function App() {
             currentRole={session.user.role}
             allowedRoles={pagePermissions[page]}
             onNavigateHome={() => setPage('overview')}
-            onSwitchRole={(role) => setCurrentRole(role)}
           >
             {page === 'overview' && (
               <OverviewPage
@@ -187,7 +189,7 @@ export default function App() {
               <ReportPage
                 token={session.token}
                 onCreated={async () => {
-                  await loadData(currentRole)
+                  await loadData(session.user.role)
                   setPage('my-reports')
                   setNotice('Your road hazard report has been saved and sent to the review queue.')
                 }}
@@ -202,7 +204,7 @@ export default function App() {
                 token={session.token}
                 onReviewed={async (msg) => {
                   setNotice(msg)
-                  await loadData(currentRole)
+                  await loadData(session.user.role)
                 }}
               />
             )}
@@ -210,14 +212,14 @@ export default function App() {
               <AuthorityDeskPage
                 issues={authorityIssues}
                 token={session.token}
-                onChanged={() => void loadData(currentRole)}
+                onChanged={() => void loadData(session.user.role)}
               />
             )}
             {page === 'volunteer' && (
               <VolunteerDeskPage
                 issues={volunteerIssues}
                 token={session.token}
-                onChanged={() => void loadData(currentRole)}
+                onChanged={() => void loadData(session.user.role)}
               />
             )}
             {page === 'users' && <AdminUsersPage token={session.token} />}
