@@ -119,3 +119,19 @@ export async function fetchMyReportsFromSupabase(_userEmail: string): Promise<Re
     return []
   }
 }
+
+/** Reports visible to authenticated administrators under the reports RLS policy. */
+export async function fetchAllReportsFromSupabase(): Promise<Report[]> {
+  try {
+    const { data, error } = await supabase
+      .from('reports')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(500)
+
+    if (error || !data) return []
+    return data as Report[]
+  } catch {
+    return []
+  }
+}

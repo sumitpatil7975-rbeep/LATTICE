@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { request } from './api'
 import type { Issue, Page, Report, Role, Session } from './types'
-import { sessionFromSupabase, supabase } from './supabase'
+import { fetchAllReportsFromSupabase, sessionFromSupabase, supabase } from './supabase'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
 import { ProtectedRoute, pagePermissions } from './components/ProtectedRoute'
@@ -33,6 +33,7 @@ export default function App() {
   const [authorityIssues, setAuthorityIssues] = useState<Issue[]>([])
   const [volunteerIssues, setVolunteerIssues] = useState<Issue[]>([])
   const [reports, setReports] = useState<Report[]>([])
+  const [adminReports, setAdminReports] = useState<Report[]>([])
   const [pending, setPending] = useState<Report[]>([])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -58,7 +59,7 @@ export default function App() {
       const supportsCommunity = activeRole === 'ngo' || activeRole === 'admin'
       const canReview = activeRole === 'admin' || activeRole === 'reviewer'
 
-      const [issueRows, reportRows, authorityRows, volunteerRows] = await Promise.all([
+      const [issueRows, reportRows, authorityRows, volunteerRows, allReportRows] = await Promise.all([
         request<Issue[]>('/api/v1/issues?limit=100'),
         request<Report[]>('/api/v1/reports/mine', session?.token),
         managesIssues
@@ -67,12 +68,14 @@ export default function App() {
         supportsCommunity
           ? request<Issue[]>('/api/v1/issues/volunteer', session?.token)
           : Promise.resolve([]),
+        activeRole === 'admin' ? fetchAllReportsFromSupabase() : Promise.resolve([]),
       ])
 
       setIssues(issueRows)
       setAuthorityIssues(authorityRows)
       setVolunteerIssues(volunteerRows)
       setReports(reportRows)
+      setAdminReports(allReportRows)
 
       if (canReview) {
         setPending(await request<Report[]>('/api/v1/reports/pending', session?.token))
@@ -107,6 +110,7 @@ export default function App() {
     setAuthorityIssues([])
     setVolunteerIssues([])
     setReports([])
+    setAdminReports([])
     setPending([])
     setPage('overview')
   }
@@ -168,6 +172,7 @@ export default function App() {
                 user={session.user}
                 issues={issues}
                 reports={reports}
+                adminReports={adminReports}
                 openCount={openCount}
                 resolvedCount={resolvedCount}
                 canReport={true}
