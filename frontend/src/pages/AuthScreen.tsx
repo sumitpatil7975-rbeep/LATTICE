@@ -62,7 +62,12 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       }
       onAuthenticated(session)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Supabase sign-in failed. Please try again.')
+      const message = cause instanceof Error ? cause.message : 'Supabase sign-in failed. Please try again.'
+      setError(
+        /email rate limit exceeded|over_email_send_rate_limit/i.test(message)
+          ? 'Supabase has temporarily limited confirmation emails for this project. Your account is already created. Stop retrying account creation; check your inbox and spam folder, then use “Resend it” once after the hourly limit resets.'
+          : message
+      )
     } finally {
       setBusy(false)
     }
