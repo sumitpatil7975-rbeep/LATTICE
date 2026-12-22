@@ -538,6 +538,12 @@ export async function request<T>(path: string, token?: string, init: RequestInit
   }
 
   const payload: unknown = await response.json().catch(() => null)
+  // A static Vercel rewrite can return index.html with status 200 for /api/*.
+  // Treat that as an unavailable API and use the existing demo fallback rather
+  // than returning null into array-backed React state.
+  if (payload === null && path.startsWith('/api/')) {
+    return handleFallbackResponse<T>(path, init)
+  }
   if (!response.ok) {
     // If 404 on API endpoints on static deployment, fallback transparently
     if (response.status === 404 && path.startsWith('/api/')) {
