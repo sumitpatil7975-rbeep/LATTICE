@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { request } from '../api'
-import { loginWithSupabase, registerWithSupabase } from '../supabase'
+import { loginWithSupabase, registerWithSupabase, supabase } from '../supabase'
 import type { BootstrapStatus, Role, Session } from '../types'
 import { Icon } from '../components/Icon'
 
@@ -19,6 +19,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [bootstrapAvailable, setBootstrapAvailable] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
 
   useEffect(() => {
     void request<BootstrapStatus>('/api/v1/auth/bootstrap-status')
@@ -33,6 +34,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     event.preventDefault()
     setBusy(true)
     setError('')
+    setNotice('')
 
     if (mode !== 'login' && password !== confirmPassword) {
       setBusy(false)
@@ -61,6 +63,30 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       onAuthenticated(session)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Supabase sign-in failed. Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resendConfirmation() {
+    const userEmail = email.trim().toLowerCase()
+    if (!userEmail) {
+      setError('Enter your email address first.')
+      return
+    }
+    setError('')
+    setNotice('')
+    setBusy(true)
+    try {
+      const { error: resendError } = await supabase.auth.resend({
+        type: 'signup',
+        email: userEmail,
+        options: { emailRedirectTo: window.location.origin },
+      })
+      if (resendError) throw resendError
+      setNotice('If this account is awaiting confirmation, Supabase has sent a new email. Check your inbox and spam folder.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not resend the confirmation email.')
     } finally {
       setBusy(false)
     }
@@ -272,6 +298,15 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               </button>
             </p>
           )}
+          {mode !== 'bootstrap' && (
+            <p className="auth-switch">
+              Didn’t receive the confirmation email?{' '}
+              <button type="button" disabled={busy} onClick={() => void resendConfirmation()}>
+                Resend it
+              </button>
+            </p>
+          )}
+          {notice && <p role="status" style={{ color: '#2f6847', fontSize: '11px', lineHeight: 1.5 }}>{notice}</p>}
           {mode !== 'bootstrap' && bootstrapAvailable && (
             <p className="auth-switch">
               <button
