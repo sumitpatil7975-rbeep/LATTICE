@@ -23,7 +23,7 @@ const pageTitles: Record<Page, string> = {
   review: 'Review Queue',
   'authority-desk': 'Authority Desk',
   volunteer: 'Community Response',
-  users: 'User Management',
+  users: 'Admin Portal',
 }
 
 export default function App() {

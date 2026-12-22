@@ -71,7 +71,7 @@ export function Sidebar({
         ]
       : []),
     ...(session.user.role === 'admin'
-      ? [{ id: 'users' as Page, label: 'User management', icon: 'list' }]
+      ? [{ id: 'users' as Page, label: 'Admin portal', icon: 'list' }]
       : []),
   ]
 
